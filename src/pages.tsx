@@ -726,12 +726,18 @@ function Player({ url, episode, resumeAt, subtitles = [], fonts = [], audioTrack
     const ass = subtitles.find((x) => x.index === track)?.assUrl;
     // Only one renderer at a time: the browser may re-enable a WebVTT track on its own (load, new track),
     // which drew the subtitles twice on top of libass, so the modes are re-applied on those events.
-    const applyModes = () => Array.from(v.textTracks).forEach((tt, i) => { tt.mode = !ass && subtitles[i]?.index === track ? "showing" : "disabled"; });
+    // Picture in Picture shows the video only, not the libass canvas: there the browser draws the WebVTT.
+    const applyModes = () => {
+      const native = !ass || document.pictureInPictureElement === v;
+      Array.from(v.textTracks).forEach((tt, i) => { tt.mode = native && subtitles[i]?.index === track ? "showing" : "disabled"; });
+    };
     applyModes();
+    v.addEventListener("enterpictureinpicture", applyModes);
+    v.addEventListener("leavepictureinpicture", applyModes);
     v.textTracks.addEventListener("addtrack", applyModes);
     v.addEventListener("loadedmetadata", applyModes);
     v.addEventListener("loadeddata", applyModes);
-    const detach = () => { v.textTracks.removeEventListener("addtrack", applyModes); v.removeEventListener("loadedmetadata", applyModes); v.removeEventListener("loadeddata", applyModes); };
+    const detach = () => { v.textTracks.removeEventListener("addtrack", applyModes); v.removeEventListener("loadedmetadata", applyModes); v.removeEventListener("loadeddata", applyModes); v.removeEventListener("enterpictureinpicture", applyModes); v.removeEventListener("leavepictureinpicture", applyModes); };
     if (!ass) return detach;
     let instance: { destroy: () => Promise<void> | void } | undefined;
     let cancelled = false;
@@ -848,33 +854,71 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
   const [picked, setPicked] = useState<SourceResult>();
   const [episodes, setEpisodes] = useState<SourceEpisode[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [queued, setQueued] = useState<Set<string>>(new Set());
   const [sent, setSent] = useState(0);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const [manualRef, setManualRef] = useState("");
   const [manualEp, setManualEp] = useState("");
+  const [subNote, setSubNote] = useState<string>();
+  const saved = useRef<Record<string, string>>({});   // words used last time, by source
+  const typed = useRef<string>();                     // words typed in this drawer
+  const searched = useRef<string>();                  // words behind the results on screen
+  const searchRun = useRef(0);
+  const jobKey = (ref: string) => `${provider?.id}|${ref}`;
 
-  useEffect(() => { api.providers().then((p) => { setProviders(p.filter((x) => x.enabled)); setProvider(p.find((x) => x.enabled)); }); }, []);
-  useEffect(() => { search(); }, [provider]);
+  useEffect(() => {
+    Promise.all([api.providers(), api.searchKeywords(title, aniListId).catch(() => ({} as Record<string, string>))]).then(([p, words]) => {
+      saved.current = words;
+      setProviders(p.filter((x) => x.enabled)); setProvider(p.find((x) => x.enabled));
+    });
+    // What is already waiting on the server can't be queued twice.
+    api.jobs().then((jobs) => setQueued(new Set(jobs
+      .filter((j) => ["Queued", "Running", "PostProcessing", "Paused"].includes(j.status))
+      .map((j) => `${j.source}|${j.sourceRef}`)))).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!provider) return;
+    const words = saved.current[provider.id] ?? typed.current ?? title;
+    setQuery(words); setSelected(new Set()); setSubNote(undefined); setError(undefined);
+    search(words);
+  }, [provider]);
 
-  const search = async () => {
-    setPicked(undefined); setEpisodes([]);
-    if (!provider?.canSearch || !query) return setResults([]);
-    setResults(await api.search(provider.id, query).catch(() => []));
+  const search = async (words = query) => {
+    const run = ++searchRun.current;
+    setPicked(undefined); setEpisodes([]); setResults([]);
+    if (!provider?.canSearch || !words) return;
+    searched.current = words;
+    // Sources without episode lists keep the selection: one can add results from several searches.
+    if (provider.canListEpisodes) setSelected(new Set());
+    const found = await api.search(provider.id, words).catch(() => []);
+    if (run === searchRun.current) setResults(found);
   };
+  const toggle = (ref: string) => setSelected((old) => {
+    const s = new Set(old); s.has(ref) ? s.delete(ref) : s.add(ref); return s;
+  });
   const open = async (r: SourceResult) => {
     if (!provider) return;
-    if (!provider.canListEpisodes) return send([{ sourceRef: r.ref }]);
-    setPicked(r);
+    setPicked(r); setSubNote(undefined);
     const eps = await api.sourceEpisodes(provider.id, r.ref);
-    setEpisodes(eps); setSelected(new Set(eps.map((e) => e.ref)));
+    setEpisodes(eps); setSelected(new Set(eps.map((e) => e.ref).filter((ref) => !queued.has(jobKey(ref)))));
   };
+  // The drawer stays open: what was sent is marked, so one can carry on with more.
   const send = async (items: { sourceRef: string; episodeNumber?: number }[]) => {
     const alId = aniListId ?? Number(episodes[0]?.extra?.anilistId ?? NaN);
-    try { await api.sendToServer(provider!.id, title, Number.isNaN(alId) ? undefined : alId, items); setSent(items.length); }
-    catch (e) { setError((e as Error).message); }
+    const words = provider!.canSearch ? searched.current : undefined;
+    setSending(true); setError(undefined);
+    try {
+      await api.sendToServer(provider!.id, title, Number.isNaN(alId) ? undefined : alId, items, words);
+      if (words) saved.current = { ...saved.current, [provider!.id]: words };
+      setQueued((old) => new Set([...old, ...items.map((i) => jobKey(i.sourceRef))]));
+      setSelected(new Set()); setSent((n) => n + items.length);
+      setManualRef(""); setManualEp("");
+    } catch (e) { setError((e as Error).message); }
+    finally { setSending(false); }
   };
   const manual = provider && !provider.canSearch;
-  const [subNote, setSubNote] = useState<string>();
+  const multiResults = !!provider?.canSearch && !provider.canListEpisodes;
   const refreshSubs = async () => {
     if (!provider || !picked || seriesId == null) return;
     setSubNote(t("Sending…"));
@@ -883,18 +927,18 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
       setSubNote(t("{n} episodes queued for subtitles{missing}. Follow progress in Downloads.", { n: r.queued, missing: r.notFound.length ? ` · ${t("not found on {source}: {list}", { source: provider.name, list: r.notFound.join(", ") })}` : "" }));
     } catch (e) { setSubNote((e as Error).message); }
   };
-
-  if (sent) return (
-    <Drawer onClose={onClose}>
-      <div className="sent">
-        <Icon name="ok" size={48} color="var(--accent)" />
-        <h3>{t("{n} downloads sent to the server", { n: sent })}</h3>
-        <p className="muted">{t("You'll find them in the Downloads queue.")}</p>
-        <Button full onClick={() => { onClose(); nav("/downloads"); }}>{t("Go to Downloads")}</Button>
-        <Button full variant="ghost" onClick={onClose}>{t("Close")}</Button>
-      </div>
-    </Drawer>
-  );
+  const link = (label: string, onClick: () => void) =>
+    <span style={{ cursor: "pointer", fontWeight: 600, color: "var(--accent)" }} onClick={onClick}>{label}</span>;
+  const row = (ref: string, label: React.ReactNode) => {
+    const done = queued.has(jobKey(ref)), on = !done && selected.has(ref);
+    return (
+      <button className="pick" disabled={done} onClick={() => toggle(ref)}>
+        <span className={`cb${on || done ? " on" : ""}`} style={done ? { opacity: 0.4 } : undefined}>{(on || done) && <Icon name="check" size={16} />}</span>
+        {label}
+        {done && <small>{t("Queued")}</small>}
+      </button>
+    );
+  };
 
   return (
     <Drawer title={t("Find episodes")} onClose={onClose}>
@@ -913,42 +957,49 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
       ) : (
         <>
           <Step n={2}>{t("Search")}</Step>
-          <label className="input pill"><Icon name="search" size={20} /><input value={query} placeholder={t("Title to search")} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} /></label>
+          <label className="input pill"><Icon name="search" size={20} /><input value={query} placeholder={t("Title to search")} onChange={(e) => { setQuery(e.target.value); typed.current = e.target.value; }} onKeyDown={(e) => e.key === "Enter" && search()} /></label>
+          {query !== title && <p style={{ fontSize: 13, marginTop: 8 }}>{link(t("Search the series title"), () => { setQuery(title); typed.current = title; search(title); })}</p>}
           {!picked ? (
             <>
-              <Step n={3}>{t("Results")}</Step>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <Step n={3}>{t("Results")}</Step>
+                {multiResults && selected.size > 0 && link(t("None"), () => setSelected(new Set()))}
+              </div>
               {results.length === 0 && <p className="muted" style={{ fontSize: 14 }}>{t("No results.")}</p>}
-              {results.map((r) => (
-                <button key={r.ref} className="pick" onClick={() => open(r)}><b>{r.title}</b><small>{r.subtitle}</small><Icon name="right" size={18} color="var(--text-3)" /></button>
-              ))}
+              {results.map((r) => multiResults
+                ? <div key={r.ref}>{row(r.ref, <span style={{ flex: 1, minWidth: 0 }}><b>{r.title}</b><br /><small>{r.subtitle}</small></span>)}</div>
+                : <button key={r.ref} className="pick" onClick={() => open(r)}><b>{r.title}</b><small>{r.subtitle}</small><Icon name="right" size={18} color="var(--text-3)" /></button>
+              )}
             </>
           ) : (
             <>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <Step n={3}>{picked.title}</Step>
-                <div style={{ display: "flex", gap: 14, fontWeight: 600, color: "var(--accent)" }}>
-                  <span style={{ cursor: "pointer" }} onClick={() => setSelected(new Set(episodes.map((e) => e.ref)))}>{t("All")}</span>
-                  <span style={{ cursor: "pointer" }} onClick={() => setSelected(new Set())}>{t("None")}</span>
+                <div style={{ display: "flex", gap: 14 }}>
+                  {link(t("All"), () => setSelected(new Set(episodes.map((e) => e.ref).filter((ref) => !queued.has(jobKey(ref))))))}
+                  {link(t("None"), () => setSelected(new Set()))}
                 </div>
               </div>
-              {episodes.map((e) => {
-                const on = selected.has(e.ref);
-                return (
-                  <div key={e.ref} style={{ display: "flex", alignItems: "center" }}>
-                    <button className="pick" onClick={() => { const s = new Set(selected); on ? s.delete(e.ref) : s.add(e.ref); setSelected(s); }}>
-                      <span className={`cb${on ? " on" : ""}`}>{on && <Icon name="check" size={16} />}</span><b>{e.title}</b>
-                    </button>
-                    {provider?.canStream && <IconButton icon="play" label={t("Watch now")} onClick={async () => onStream((await api.sourceStream(provider.id, e.ref)).url)} />}
-                  </div>
-                );
-              })}
-              <Button variant="ghost" size="sm" style={{ marginTop: 10 }} onClick={() => setPicked(undefined)}>{t("← Results")}</Button>
+              {episodes.map((e) => (
+                <div key={e.ref} style={{ display: "flex", alignItems: "center" }}>
+                  {row(e.ref, <b>{e.title}</b>)}
+                  {provider?.canStream && <IconButton icon="play" label={t("Watch now")} onClick={async () => onStream((await api.sourceStream(provider.id, e.ref)).url)} />}
+                </div>
+              ))}
+              <Button variant="ghost" size="sm" style={{ marginTop: 10 }} onClick={() => { setPicked(undefined); setSelected(new Set()); }}>{t("← Results")}</Button>
             </>
           )}
         </>
       )}
-      {error && <p className="error" style={{ marginTop: 10 }}>{error}</p>}
-      <div style={{ display: "grid", gap: 10, marginTop: 20 }}>
+      <div className="drawer-actions">
+        {error && <p className="error">{error}</p>}
+        {sent > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Icon name="ok" size={20} color="var(--accent)" />
+            <span style={{ flex: 1, fontSize: 14 }}>{t("{n} downloads sent to the server", { n: sent })}</span>
+            {link(t("Go to Downloads"), () => { onClose(); nav("/downloads"); })}
+          </div>
+        )}
         {!manual && picked && provider?.canSubtitles && seriesId != null && (
           <>
             <Button full variant="secondary" icon="captions" onClick={refreshSubs}>{t("Update subtitles only (ASS)")}</Button>
@@ -956,11 +1007,13 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
           </>
         )}
         {manual ? (
-          <Button full icon="down" disabled={!manualRef.trim() || (!!provider?.refPattern && !new RegExp(provider.refPattern).test(manualRef.trim()))}
+          <Button full icon="down" disabled={sending || !manualRef.trim() || (!!provider?.refPattern && !new RegExp(provider.refPattern).test(manualRef.trim()))}
             onClick={() => send([{ sourceRef: manualRef.trim(), episodeNumber: manualEp ? Number(manualEp.replace(",", ".")) : undefined }])}>{t("Download to server ({n})", { n: manualRef.trim() ? 1 : 0 })}</Button>
         ) : (
-          <Button full icon="down" disabled={!selected.size || !picked}
-            onClick={() => send(episodes.filter((e) => selected.has(e.ref)).map((e) => ({ sourceRef: e.ref, episodeNumber: e.number })))}>{t("Download to server ({n})", { n: picked ? selected.size : 0 })}</Button>
+          <Button full icon="down" disabled={sending || !selected.size}
+            onClick={() => send(picked
+              ? episodes.filter((e) => selected.has(e.ref)).map((e) => ({ sourceRef: e.ref, episodeNumber: e.number }))
+              : [...selected].map((ref) => ({ sourceRef: ref })))}>{t("Download to server ({n})", { n: selected.size })}</Button>
         )}
       </div>
     </Drawer>

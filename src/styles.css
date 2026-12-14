@@ -181,8 +181,7 @@ button { cursor: pointer; }
 .pick .cb.on { background: var(--accent); border-color: var(--accent); color: var(--ink-950); }
 .pick b { flex: 1; font-weight: 600; }
 .pick small { color: var(--text-3); }
-.sent { text-align: center; display: grid; gap: 12px; justify-items: center; padding: 24px 0 8px; }
-.sent h3 { font-size: 20px; }
+.drawer-actions { display: grid; gap: 10px; position: sticky; bottom: -28px; margin: 12px -20px -28px; padding: 12px 20px 28px; background: var(--surface-overlay); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px); }
 .seasons { display: flex; gap: 12px; }
 .seasons > div { flex: 1; min-width: 0; max-height: min(58vh, 560px); overflow-y: auto; scrollbar-width: thin; }
 .seasons h4 { margin: 0 0 8px 4px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }

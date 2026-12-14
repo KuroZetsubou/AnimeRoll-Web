@@ -59,7 +59,7 @@ export type SourceResult = { ref: string; title: string; posterUrl?: string; sub
 export type SourceEpisode = { ref: string; number?: number; title: string; extra?: Record<string, string> };
 export type Job = {
   id: string; source: string; seriesTitle: string; episodeNumber?: number; status: string; progress: number; message?: string;
-  priority?: number;
+  priority?: number; sourceRef: string;
 };
 export type QueueSettings = { maxConcurrentDownloads: number };
 export type StorageInfo = { totalBytes: number; freeBytes: number; libraryBytes: number; reserveBytes: number };
@@ -169,8 +169,11 @@ export const api = {
   sourceStream: (source: string, ref: string) =>
     call<{ url: string }>("GET", `/api/sources/${source}/stream?ref=${encodeURIComponent(ref)}`),
 
-  sendToServer: (source: string, seriesTitle: string, aniListId: number | undefined, items: { sourceRef: string; episodeNumber?: number }[]) =>
-    call<Job[]>("POST", "/api/downloads", { source, seriesTitle, aniListId, items }),
+  /** Words used last time to download this series, by source id. */
+  searchKeywords: (title: string, aniListId?: number) =>
+    call<Record<string, string>>("GET", `/api/sources/keywords?title=${encodeURIComponent(title)}${aniListId ? `&aniListId=${aniListId}` : ""}`),
+  sendToServer: (source: string, seriesTitle: string, aniListId: number | undefined, items: { sourceRef: string; episodeNumber?: number }[], query?: string) =>
+    call<Job[]>("POST", "/api/downloads", { source, seriesTitle, aniListId, items, query }),
   jobs: () => call<Job[]>("GET", "/api/downloads"),
   cancelJob: (id: string) => call("POST", `/api/downloads/${id}/cancel`),
   retryJob: (id: string) => call("POST", `/api/downloads/${id}/retry`),

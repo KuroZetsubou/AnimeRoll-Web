@@ -8,6 +8,7 @@ export default {
   "Add to your list": "Aggiungi alla lista AniList",
   "Airing": "In corso",
   "All": "Tutti",
+  "Search the series title": "Cerca il titolo della serie",
   "All episodes of “{title}” are deleted from the server. This cannot be undone.": "Tutti gli episodi di “{title}” vengono cancellati dal server. Questa azione non si può annullare.",
   "Already have an account? ": "Hai già un account? ",
   "AniList ID (empty = no link)": "ID AniList (vuoto = nessun collegamento)",

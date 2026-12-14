@@ -24,8 +24,11 @@ export type Series = {
 };
 export type Episode = {
   id: number; seriesId: number; number: number; title?: string; sizeBytes: number; durationSeconds?: number;
-  source: string; positionSeconds?: number; completed: boolean; isExtra?: boolean;
+  source: string; positionSeconds?: number; completed: boolean; isExtra?: boolean; titleSource?: string;
 };
+export type NameSource = "anilist" | "mal" | "crunchyroll";
+/** When `seasons` is set nothing changed: ask again with one of them. */
+export type EpisodeNames = { updated: number; missing: number[]; seasons?: string[] };
 /** "5", or "X1" for extras so "E" + label reads "EX1". */
 export const epLabel = (e: { number: number; isExtra?: boolean }) => (e.isExtra ? "X" : "") + e.number;
 export type Home = {
@@ -146,7 +149,10 @@ export const api = {
   aniListRelations: (id: number) => call<Related[]>("GET", `/api/anilist/media/${id}/relations`).catch(() => [] as Related[]),
   editSeries: (id: number, edit: { title?: string; description?: string; posterUrl?: string; bannerUrl?: string; aniListId?: number; refreshFromAniList?: boolean }) =>
     call<Series>("PATCH", `/api/library/series/${id}`, edit),
-  editEpisode: (id: number, number: number, isExtra: boolean) => call("PATCH", `/api/library/episodes/${id}`, { number, isExtra }),
+  /** `title` omitted keeps the name, "" goes back to "Episode N". */
+  editEpisode: (id: number, number: number, isExtra: boolean, title?: string) => call("PATCH", `/api/library/episodes/${id}`, { number, isExtra, title }),
+  episodeNames: (seriesId: number, source: NameSource, ref?: string, season?: string) =>
+    call<EpisodeNames>("POST", `/api/library/series/${seriesId}/episode-titles`, { source, ref, season }),
   moveEpisodes: (episodeIds: number[], aniListId: number, numberOffset: number) =>
     call<{ seriesId: number; moved: number }>("POST", "/api/library/episodes/move", { episodeIds, aniListId, numberOffset }),
   aniListRecommendations: (id: number) => call<Media[]>("GET", `/api/anilist/media/${id}/recommendations`).catch(() => [] as Media[]),

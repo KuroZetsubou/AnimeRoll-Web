@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  api, epLabel, AudioTrack, Entry, Related, Episode, Home, Job, Media, pickSubtitle, PasskeyInfo, Provider, QueueSettings, Series, SourceEpisode, StorageInfo, SourceResult,
+  api, epLabel, AudioTrack, NameSource, Entry, Related, Episode, Home, Job, Media, pickSubtitle, PasskeyInfo, Provider, QueueSettings, Series, SourceEpisode, StorageInfo, SourceResult,
   stripHtml, Subtitle, TelegramChannel, TelegramStatus, User,
 } from "./api";
 import { Badge, Button, Chip, Drawer, Empty, Field, fmtTime, Group, Icon, IconButton, PosterCard, Progress, Segmented, SettingsRow, Shelf, useCompact } from "./ui";
@@ -325,6 +325,7 @@ export function TitlePage() {
   const [moving, setMoving] = useState<{ eps: Episode[] }>();
   const [editing, setEditing] = useState<Episode>();
   const [editSeries, setEditSeries] = useState(false);
+  const [naming, setNaming] = useState(false);
 
   const bg = (loc.state as { bg?: { pathname: string; search?: string } } | null)?.bg;
   const close = () => nav(bg ? `${bg.pathname}${bg.search ?? ""}` : "/");
@@ -441,6 +442,7 @@ export function TitlePage() {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 4, justifyContent: "flex-end", padding: "4px 0" }}>
                   {series && <Button size="sm" variant="ghost" icon="wrench" onClick={() => api.repairSeries(series.id).then(() => setNote(t("Repair sent to the server"))).catch((e) => setNote(e.message))}>{t("Repair series")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="edit" onClick={() => setEditSeries(true)}>{t("Edit info")}</Button>}
+                  {series && <Button size="sm" variant="ghost" icon="list" onClick={() => setNaming(true)}>{t("Episode names")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="move" onClick={() => setMoving({ eps: sorted })}>{t("Move series")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="trash" onClick={() => setConfirm({ kind: "series" })}>{t("Delete series")}</Button>}
                 </div>
@@ -457,7 +459,7 @@ export function TitlePage() {
                       </div>
                       <IconButton icon="wrench" label={t("Repair on server")} title={t("Repair on server: realign audio/video and subtitles")}
                         onClick={() => api.repairEpisode(e.id).then(() => setNote(t("Repair sent to the server"))).catch((x) => setNote(x.message))} />
-                      <IconButton icon="edit" label={t("Edit number")} title={t("Edit number / extra content")} onClick={() => setEditing(e)} />
+                      <IconButton icon="edit" label={t("Edit episode")} title={t("Edit name, number, extra content")} onClick={() => setEditing(e)} />
                       <IconButton icon="move" label={t("Move to another series")} title={t("Move to another series")} onClick={() => setMoving({ eps: [e] })} />
                       <IconButton icon="trash" label={t("Delete from server")} title={t("Delete from server")} onClick={() => setConfirm({ kind: "episode", ep: e })} />
                     </div>
@@ -503,6 +505,7 @@ export function TitlePage() {
       {editSeries && series && <EditSeriesDrawer series={series} onClose={() => setEditSeries(false)}
         onDone={(relinked) => { setEditSeries(false); if (relinked) nav("/library"); else load(); }} />}
       {editing && <EditEpisodeDrawer ep={editing} onClose={() => setEditing(undefined)} onDone={() => { setEditing(undefined); load(); }} />}
+      {naming && series && <EpisodeNamesDrawer series={series} title={title} onClose={() => setNaming(false)} onDone={load} />}
       {moving && <MoveDrawer eps={moving.eps} fromTitle={title} onClose={() => setMoving(undefined)}
         onDone={(seriesId) => { setMoving(undefined); if (seriesId !== series?.id) nav(`/series/${seriesId}`); else load(); }} />}
       {statusSheet && media && <ListStatusDrawer media={media} entry={entry} onClose={() => setStatusSheet(false)}
@@ -559,23 +562,80 @@ function EditSeriesDrawer({ series, onClose, onDone }: { series: Series; onClose
 function EditEpisodeDrawer({ ep, onClose, onDone }: { ep: Episode; onClose: () => void; onDone: () => void }) {
   const [num, setNum] = useState(String(ep.number));
   const [extra, setExtra] = useState(!!ep.isExtra);
+  const [name, setName] = useState(ep.title ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const n = Number(num.replace(",", "."));
   const ok = num.trim() !== "" && Number.isFinite(n) && n >= 0;
   const save = async () => {
     setBusy(true); setError(undefined);
-    try { await api.editEpisode(ep.id, n, extra); onDone(); }
+    // Send the name only when it was changed: an untouched online name must not become a hand-typed one.
+    try { await api.editEpisode(ep.id, n, extra, name.trim() === (ep.title ?? "") ? undefined : name.trim()); onDone(); }
     catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
-    <Drawer title={t("Edit number")} onClose={onClose}>
+    <Drawer title={t("Edit episode")} onClose={onClose}>
+      <Field label={t("Name (empty = automatic)")} placeholder={t("Episode {n}", { n: (extra ? "X" : "") + num })} value={name} onChange={(e) => setName(e.target.value)} />
       <Field label={t("Number")} value={num} onChange={(e) => setNum(e.target.value)} />
       <SettingsRow icon="plus" label={t("Extra content")} value={t("Shown as EX{n} and not counted on your list", { n: num })} toggle={extra} onToggle={setExtra} />
       {error && <p className="error" style={{ fontSize: 13 }}>{error}</p>}
       <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
         <Button full disabled={busy || !ok} onClick={save}>{busy ? t("Saving…") : t("Save")}</Button>
       </div>
+    </Drawer>
+  );
+}
+
+// ---------- Nomi degli episodi ----------
+function EpisodeNamesDrawer({ series, title, onClose, onDone }: { series: Series; title: string; onClose: () => void; onDone: () => void }) {
+  const [crunchyroll, setCrunchyroll] = useState(false);
+  const [q, setQ] = useState(title);
+  const [results, setResults] = useState<SourceResult[]>();
+  const [seasons, setSeasons] = useState<{ ref: string; names: string[] }>();
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string>();
+  const [error, setError] = useState<string>();
+  useEffect(() => { api.providers().then((p) => setCrunchyroll(p.some((x) => x.id === "crunchyroll" && x.enabled))).catch(() => {}); }, []);
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true); setError(undefined); setDone(undefined);
+    try { await action(); }
+    catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  };
+  const fetchNames = (source: NameSource, ref?: string, season?: string) => run(async () => {
+    const r = await api.episodeNames(series.id, source, ref, season);
+    if (r.seasons) { setSeasons({ ref: ref!, names: r.seasons }); return; }
+    setSeasons(undefined); setResults(undefined);
+    setDone(t("Names updated: {n}.", { n: r.updated }) + (r.missing.length ? ` ${t("No name found for: {list}.", { list: r.missing.join(", ") })}` : ""));
+    onDone();
+  });
+  return (
+    <Drawer title={t("Episode names")} onClose={onClose}>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>{t("Takes the names of the episodes from an online source. Names you typed yourself are kept.")}</p>
+      <div style={{ display: "grid", gap: 10 }}>
+        <Button full variant="secondary" disabled={busy || !series.aniListId} onClick={() => fetchNames("anilist")}>{t("From {source}", { source: "AniList" })}</Button>
+        <Button full variant="secondary" disabled={busy || !series.aniListId} onClick={() => fetchNames("mal")}>{t("From {source}", { source: "MyAnimeList" })}</Button>
+        {crunchyroll && <Button full variant="secondary" disabled={busy} onClick={() => run(async () => { setSeasons(undefined); setResults(await api.search("crunchyroll", q)); })}>{t("From {source}", { source: "Crunchyroll" })}</Button>}
+      </div>
+      {results && !seasons && (
+        <>
+          <label className="input pill" style={{ marginTop: 12 }}><Icon name="search" size={20} /><input value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") run(async () => setResults(await api.search("crunchyroll", q))); }} /></label>
+          {results.length === 0 && <p className="muted" style={{ fontSize: 13 }}>{t("No results")}</p>}
+          {results.map((r) => (
+            <button key={r.ref} className="pick" disabled={busy} onClick={() => fetchNames("crunchyroll", r.ref)}><b>{r.title}</b><small>{r.subtitle}</small><Icon name="right" size={18} color="var(--text-3)" /></button>
+          ))}
+        </>
+      )}
+      {seasons && (
+        <>
+          <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>{t("Which season?")}</p>
+          {seasons.names.map((s) => <button key={s} className="pick" disabled={busy} onClick={() => fetchNames("crunchyroll", seasons.ref, s)}><b>{s}</b><Icon name="right" size={18} color="var(--text-3)" /></button>)}
+        </>
+      )}
+      {busy && <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{t("Searching…")}</p>}
+      {done && <p style={{ fontSize: 13, marginTop: 10 }}>{done}</p>}
+      {error && <p className="error" style={{ fontSize: 13 }}>{error}</p>}
     </Drawer>
   );
 }

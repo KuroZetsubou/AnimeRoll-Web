@@ -260,4 +260,10 @@ export default {
   "No results": "Nessun risultato",
   "Which season?": "Quale stagione?",
   "Searching…": "Ricerca…",
+  "Version": "Versione",
+  "Update available: {version}": "Aggiornamento disponibile: {version}",
+  "Only a notice: the server is not updated automatically.": "Solo un avviso: il server non si aggiorna da solo.",
+  "Could not check for updates": "Controllo aggiornamenti non riuscito",
+  "Up to date": "Aggiornato",
+  "No release to compare with": "Nessuna versione con cui confrontare",
 } as Record<string, string>;

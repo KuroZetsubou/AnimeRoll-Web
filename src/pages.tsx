@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  api, epLabel, AudioTrack, NameSource, Entry, Related, Episode, Home, Job, Media, pickSubtitle, PasskeyInfo, Provider, QueueSettings, Series, SourceEpisode, StorageInfo, SourceResult,
+  api, epLabel, AudioTrack, NameSource, Entry, Related, Episode, Home, Job, Media, pickSubtitle, PasskeyInfo, Provider, QueueSettings, Series, SourceEpisode, StorageInfo, SourceResult, UpdateStatus,
   stripHtml, Subtitle, TelegramChannel, TelegramStatus, User,
 } from "./api";
 import { Badge, Button, Chip, Drawer, Empty, Field, fmtTime, Group, Icon, IconButton, PosterCard, Progress, Segmented, SettingsRow, Shelf, useCompact } from "./ui";
@@ -1147,6 +1147,10 @@ export function DownloadsPage() {
 }
 
 // ---------- Profilo ----------
+/** Short text next to the running version; empty when the update has its own row. */
+const updateState = (u: UpdateStatus) =>
+  u.error ? t("Could not check for updates") : u.updateAvailable ? "" : u.latest ? t("Up to date") : t("No release to compare with");
+
 export function ProfilePage({ user, setUser, onLogout, onSwitch }: { user: User; setUser: (u: User) => void; onLogout: () => void; onSwitch: () => void }) {
   const [msg, setMsg] = useState<string>();
   const [queue, setQueue] = useState<QueueSettings>();
@@ -1156,6 +1160,7 @@ export function ProfilePage({ user, setUser, onLogout, onSwitch }: { user: User;
   const [tgNext, setTgNext] = useState<string>();
   const [code, setCode] = useState("");
   const [channels, setChannels] = useState<TelegramChannel[]>([]);
+  const [update, setUpdate] = useState<UpdateStatus>();
   const [audioLang, setAudioLang] = useState(() => { try { return localStorage.getItem(AUDIO_LANG_KEY) ?? ""; } catch { return ""; } });
 
   const loadTg = async () => {
@@ -1167,6 +1172,7 @@ export function ProfilePage({ user, setUser, onLogout, onSwitch }: { user: User;
     api.me().then(setUser).catch(() => {});
     api.queueSettings().then(setQueue).catch(() => {});
     api.storage().then(setStorage).catch(() => {});
+    api.updates().then(setUpdate).catch(() => {});
     api.passkeys().then(setPasskeys).catch(() => {});
     loadTg();
   }, []);
@@ -1175,8 +1181,11 @@ export function ProfilePage({ user, setUser, onLogout, onSwitch }: { user: User;
     <main className="page narrow">
       <h1>{t("Profile")}</h1>
       <ProfileGroups user={user} setUser={setUser} onSwitch={onSwitch} onDeleted={onLogout} />
-      <Group title={t("Server")}>
+      <Group title={t("Server")} note={update?.updateAvailable ? t("Only a notice: the server is not updated automatically.") : undefined}>
         <SettingsRow icon="server" label={t("Server")} value={location.host} />
+        {update && <SettingsRow icon="info" label={t("Version")} value={[update.current, updateState(update)].filter(Boolean).join(" · ")} />}
+        {update?.updateAvailable && <SettingsRow icon="link" label={t("Update available: {version}", { version: update.latest! })}
+          onClick={() => window.open(update.url, "_blank", "noopener")} />}
       </Group>
       <LanguageGroup />
       <Group title={t("Playback")} note={t("Applies to episodes with several audio tracks. Picking a dub in the player makes it the new default.")}>

@@ -66,6 +66,8 @@ export type Job = {
 };
 export type QueueSettings = { maxConcurrentDownloads: number };
 export type StorageInfo = { totalBytes: number; freeBytes: number; libraryBytes: number; reserveBytes: number };
+/** error set = GitHub could not be read, so updateAvailable = false says nothing. */
+export type UpdateStatus = { current?: string; channel: "nightly" | "stable"; updateAvailable: boolean; latest?: string; url?: string; error?: string };
 export type PasskeyInfo = { id: number; name: string; createdAt?: string; lastUsedAt?: string };
 export type TelegramStatus = { configured: boolean; loggedIn: boolean };
 export type TelegramChannel = { id: number; title: string; enabled: boolean };
@@ -112,6 +114,8 @@ export const api = {
     const response = await startRegistration({ optionsJSON: begin.options });
     await call("POST", "/api/auth/passkeys/register/finish", { ceremonyId: begin.ceremonyId, response, name });
   },
+
+  updates: () => call<UpdateStatus>("GET", "/api/updates"),
 
   home: () => call<Home>("GET", "/api/library/home"),
   library: () => call<Series[]>("GET", "/api/library/series"),

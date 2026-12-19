@@ -921,6 +921,9 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
   const [manualRef, setManualRef] = useState("");
   const [manualEp, setManualEp] = useState("");
   const [subNote, setSubNote] = useState<string>();
+  const [subSeason, setSubSeason] = useState<string>();     // season of the source that matches this series
+  const [libEpisodes, setLibEpisodes] = useState<Episode[]>([]);
+  const [subTarget, setSubTarget] = useState<number>();     // library episode that gets one remote episode's subtitles
   const saved = useRef<Record<string, string>>({});   // words used last time, by source
   const typed = useRef<string>();                     // words typed in this drawer
   const searched = useRef<string>();                  // words behind the results on screen
@@ -959,7 +962,7 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
   });
   const open = async (r: SourceResult) => {
     if (!provider) return;
-    setPicked(r); setSubNote(undefined);
+    setPicked(r); setSubNote(undefined); setSubSeason(undefined); setSubTarget(undefined);
     const eps = await api.sourceEpisodes(provider.id, r.ref);
     setEpisodes(eps); setSelected(new Set(eps.map((e) => e.ref).filter((ref) => !queued.has(jobKey(ref)))));
   };
@@ -979,11 +982,24 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
   };
   const manual = provider && !provider.canSearch;
   const multiResults = !!provider?.canSearch && !provider.canListEpisodes;
-  const refreshSubs = async () => {
-    if (!provider || !picked || seriesId == null) return;
+  const sourceSeasons = [...new Set(episodes.map((e) => e.extra?.season).filter((x): x is string => !!x))];
+  useEffect(() => {
+    if (picked && provider?.canSubtitles && seriesId != null && !libEpisodes.length) api.episodes(seriesId).then(setLibEpisodes).catch(() => {});
+  }, [picked, provider]);
+  const refreshOne = async (remoteRef: string) => {
+    if (!provider || !picked || seriesId == null || subTarget == null) return;
     setSubNote(t("Sending…"));
     try {
-      const r = await api.refreshSubtitles(seriesId, provider.id, picked.ref);
+      await api.refreshSubtitles(seriesId, provider.id, picked.ref, { episodeId: subTarget, episodeRef: remoteRef });
+      setSubNote(t("Subtitles queued for the chosen episode. Follow progress in Downloads."));
+    } catch (e) { setSubNote((e as Error).message); }
+  };
+  const refreshSubs = async () => {
+    if (!provider || !picked || seriesId == null) return;
+    if (sourceSeasons.length > 1 && !subSeason) { setSubNote(t("This source has several seasons: pick the one that matches this series.")); return; }
+    setSubNote(t("Sending…"));
+    try {
+      const r = await api.refreshSubtitles(seriesId, provider.id, picked.ref, { season: subSeason });
       setSubNote(t("{n} episodes queued for subtitles{missing}. Follow progress in Downloads.", { n: r.queued, missing: r.notFound.length ? ` · ${t("not found on {source}: {list}", { source: provider.name, list: r.notFound.join(", ") })}` : "" }));
     } catch (e) { setSubNote((e as Error).message); }
   };
@@ -1040,9 +1056,26 @@ function SourcesDrawer({ title, aniListId, seriesId, onClose, onStream }:
                   {link(t("None"), () => setSelected(new Set()))}
                 </div>
               </div>
-              {episodes.map((e) => (
+              {provider?.canSubtitles && seriesId != null && (
+                <>
+                  {sourceSeasons.length > 1 && (
+                    <div className="chips" style={{ flexWrap: "wrap", margin: "8px 0" }}>
+                      {sourceSeasons.map((s) => <Chip key={s} on={s === subSeason} onClick={() => setSubSeason(s === subSeason ? undefined : s)}>{s}</Chip>)}
+                    </div>
+                  )}
+                  <label className="muted" style={{ fontSize: 13, display: "block", margin: "8px 0" }}>
+                    {t("Single episode: apply the subtitles of a source episode to")}
+                    <select style={{ display: "block", width: "100%", marginTop: 4 }} value={subTarget ?? ""} onChange={(e) => setSubTarget(e.target.value ? Number(e.target.value) : undefined)}>
+                      <option value="">{t("— none —")}</option>
+                      {libEpisodes.filter((x) => !x.isExtra).map((x) => <option key={x.id} value={x.id}>{t("Episode {n}", { n: x.number })}</option>)}
+                    </select>
+                  </label>
+                </>
+              )}
+              {episodes.filter((e) => !subSeason || e.extra?.season === subSeason || !provider?.canSubtitles).map((e) => (
                 <div key={e.ref} style={{ display: "flex", alignItems: "center" }}>
                   {row(e.ref, <b>{e.title}</b>)}
+                  {provider?.canSubtitles && subTarget != null && <IconButton icon="captions" label={t("Use these subtitles")} onClick={() => refreshOne(e.ref)} />}
                   {provider?.canStream && <IconButton icon="play" label={t("Watch now")} onClick={async () => onStream((await api.sourceStream(provider.id, e.ref)).url)} />}
                 </div>
               ))}

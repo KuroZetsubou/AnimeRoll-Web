@@ -127,8 +127,9 @@ export const api = {
   deleteSeries: (id: number) => call("DELETE", `/api/library/series/${id}`),
   storage: () => call<StorageInfo>("GET", "/api/settings/storage"),
   repairEpisode: (id: number) => call<unknown>("POST", `/api/library/episodes/${id}/repair`),
-  refreshSubtitles: (seriesId: number, source: string, seriesRef: string) =>
-    call<{ queued: number; notFound: number[] }>("POST", `/api/library/series/${seriesId}/subtitles`, { source, seriesRef }),
+  /** `seasons` set (nothing queued): repeat with one of them. `episodeId` + `episodeRef`: one library episode gets the subs of that exact remote episode. */
+  refreshSubtitles: (seriesId: number, source: string, seriesRef: string, opts?: { season?: string; episodeId?: number; episodeRef?: string }) =>
+    call<{ queued: number; notFound: number[]; seasons?: string[] }>("POST", `/api/library/series/${seriesId}/subtitles`, { source, seriesRef, ...opts }),
   repairSeries: (id: number) => call<unknown>("POST", `/api/library/series/${id}/repair`),
   progress: (episodeId: number, positionSeconds: number, durationSeconds?: number) =>
     call("PUT", `/api/library/episodes/${episodeId}/progress`, { positionSeconds, durationSeconds }),

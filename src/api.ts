@@ -158,6 +158,9 @@ export const api = {
   editEpisode: (id: number, number: number, isExtra: boolean, title?: string) => call("PATCH", `/api/library/episodes/${id}`, { number, isExtra, title }),
   episodeNames: (seriesId: number, source: NameSource, ref?: string, season?: string) =>
     call<EpisodeNames>("POST", `/api/library/series/${seriesId}/episode-titles`, { source, ref, season }),
+  /** Renumbers every episode of one series; `apply: false` only previews the changes. */
+  renumber: (seriesId: number, mode: "whole" | "sequence" | "offset", offset: number | undefined, apply: boolean) =>
+    call<{ applied: boolean; changes: { id: number; from: number; to: number }[] }>("POST", `/api/library/series/${seriesId}/renumber`, { mode, offset, apply }),
   moveEpisodes: (episodeIds: number[], aniListId: number, numberOffset: number) =>
     call<{ seriesId: number; moved: number }>("POST", "/api/library/episodes/move", { episodeIds, aniListId, numberOffset }),
   aniListRecommendations: (id: number) => call<Media[]>("GET", `/api/anilist/media/${id}/recommendations`).catch(() => [] as Media[]),

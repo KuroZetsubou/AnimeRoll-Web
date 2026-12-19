@@ -323,6 +323,7 @@ export function TitlePage() {
   const [confirm, setConfirm] = useState<{ kind: "episode"; ep: Episode } | { kind: "series" }>();
   // "Sposta": give one episode (or the whole series) to another AniList title, e.g. the right season.
   const [moving, setMoving] = useState<{ eps: Episode[] }>();
+  const [renumbering, setRenumbering] = useState(false);
   const [editing, setEditing] = useState<Episode>();
   const [editSeries, setEditSeries] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -444,6 +445,7 @@ export function TitlePage() {
                   {series && <Button size="sm" variant="ghost" icon="edit" onClick={() => setEditSeries(true)}>{t("Edit info")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="list" onClick={() => setNaming(true)}>{t("Episode names")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="move" onClick={() => setMoving({ eps: sorted })}>{t("Move series")}</Button>}
+                  {series && <Button size="sm" variant="ghost" icon="edit" onClick={() => setRenumbering(true)}>{t("Renumber episodes")}</Button>}
                   {series && <Button size="sm" variant="ghost" icon="trash" onClick={() => setConfirm({ kind: "series" })}>{t("Delete series")}</Button>}
                 </div>
                 {shown.map((e) => {
@@ -506,6 +508,7 @@ export function TitlePage() {
         onDone={(relinked) => { setEditSeries(false); if (relinked) nav("/library"); else load(); }} />}
       {editing && <EditEpisodeDrawer ep={editing} onClose={() => setEditing(undefined)} onDone={() => { setEditing(undefined); load(); }} />}
       {naming && series && <EpisodeNamesDrawer series={series} title={title} onClose={() => setNaming(false)} onDone={load} />}
+      {renumbering && series && <RenumberDrawer seriesId={series.id} onClose={() => setRenumbering(false)} onDone={() => { setRenumbering(false); load(); }} />}
       {moving && <MoveDrawer eps={moving.eps} fromTitle={title} onClose={() => setMoving(undefined)}
         onDone={(seriesId) => { setMoving(undefined); if (seriesId !== series?.id) nav(`/series/${seriesId}`); else load(); }} />}
       {statusSheet && media && <ListStatusDrawer media={media} entry={entry} onClose={() => setStatusSheet(false)}
@@ -636,6 +639,44 @@ function EpisodeNamesDrawer({ series, title, onClose, onDone }: { series: Series
       {busy && <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{t("Searching…")}</p>}
       {done && <p style={{ fontSize: 13, marginTop: 10 }}>{done}</p>}
       {error && <p className="error" style={{ fontSize: 13 }}>{error}</p>}
+    </Drawer>
+  );
+}
+
+// ---------- Rinumera episodi ----------
+function RenumberDrawer({ seriesId, onClose, onDone }: { seriesId: number; onClose: () => void; onDone: () => void }) {
+  const [mode, setMode] = useState<"whole" | "sequence" | "offset">("whole");
+  const [value, setValue] = useState("");
+  const [changes, setChanges] = useState<{ id: number; from: number; to: number }[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const num = value.trim() === "" ? undefined : Number(value.replace(",", "."));
+  useEffect(() => {
+    setChanges(undefined); setError(undefined);
+    if (mode === "offset" && (num === undefined || !Number.isFinite(num))) return;
+    api.renumber(seriesId, mode, num, false).then((r) => setChanges(r.changes)).catch((e) => setError((e as Error).message));
+  }, [mode, value]);
+  const go = async () => {
+    setBusy(true); setError(undefined);
+    try { await api.renumber(seriesId, mode, num, true); onDone(); }
+    catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  return (
+    <Drawer title={t("Renumber episodes")} onClose={onClose}>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>{t("Applies only to this series. Files and subtitles are renamed along with the numbers.")}</p>
+      <div className="chips" style={{ flexWrap: "wrap" }}>
+        <Chip on={mode === "whole"} onClick={() => setMode("whole")}>{t("Drop decimals (1.1 → 1)")}</Chip>
+        <Chip on={mode === "sequence"} onClick={() => setMode("sequence")}>{t("In order (1, 2, 3…)")}</Chip>
+        <Chip on={mode === "offset"} onClick={() => setMode("offset")}>{t("Shift by…")}</Chip>
+      </div>
+      {mode !== "whole" && <Field label={mode === "offset" ? t("Shift the episode numbers by") : t("First number")} placeholder={mode === "offset" ? "0" : "1"} value={value} onChange={(e) => setValue(e.target.value)} />}
+      {changes && (changes.length === 0
+        ? <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>{t("Nothing to change.")}</p>
+        : <div style={{ marginTop: 10, maxHeight: 260, overflow: "auto", fontSize: 14 }}>{changes.map((c) => <div key={c.id}>{c.from} → <b>{c.to}</b></div>)}</div>)}
+      {error && <p className="error" style={{ fontSize: 13 }}>{error}</p>}
+      <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
+        <Button full disabled={busy || !changes?.length} onClick={go}>{busy ? t("Saving…") : t("Renumber {n} episodes", { n: changes?.length ?? 0 })}</Button>
+      </div>
     </Drawer>
   );
 }
